@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Starfield - Windows 98 Style</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+        }
+        body {
+            background: #000;
+        }
+        canvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="canvas"></canvas>
+
+    <script>
+        // ============================================
+        // STARFIELD WALLPAPER - WebGL + GLSL
+        // Estilo Windows 98
+        // Para Wallpaper Engine Steam Workshop
+        // ============================================
+
+        // Propiedades configurables desde Wallpaper Engine
+        let settings = {
+            starCount: 150,
+            speed: 1.0,
+            starColor: [1, 1, 1],
+            backgroundColor: [0, 0, 0]
+        };
+
+        // Listener para propiedades de Wallpaper Engine
+        window.wallpaperPropertyListener = {
+            applyUserProperties: function(properties) {
+                if (properties.starCount) {
+                    settings.starCount = properties.starCount.value;
+                }
+                if (properties.speed) {
+                    settings.speed = properties.speed.value;
+                }
+                if (properties.starColor) {
+                    let color = properties.starColor.value.split(' ').map(Number);
+                    settings.starColor = color;
+                }
+                if (properties.backgroundColor) {
+                    let color = properties.backgroundColor.value.split(' ').map(Number);
+                    settings.backgroundColor = color;
+                }
+            }
+        };
+
+        // Setup Canvas y WebGL
+        const canvas = document.getElementById('canvas');
+        const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+
+        if (!gl) {
+            console.error('WebGL not supported');
+        }
+
+        // Resize canvas
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            gl.viewport(0, 0, canvas.width, canvas.height);
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        // ============================================
+        // SHADERS GLSL
+        // ============================================
+
+        const vertexShaderSource = `#version 300 es
+            in vec2 aPosition;
+            in vec2 aTexCoord;
+            out vec2 vUv;
+
+            void main() {
+                vUv = aTexCoord;
+                gl_Position = vec4(aPosition, 0.0, 1.0);
+            }
+        `;
+
+        const fragmentShaderSource = `#version 300 es
+            precision highp float;
+
+            out vec4 FragColor;
+            in vec2 vUv;
+
+            uniform float u_Time;
+            uniform vec2 u_Resolution;
+            uniform float u_StarCount;
+            uniform float u_Speed;
+            uniform vec3 u_StarColor;
+            uniform vec3 u_BackgroundColor;
+
+            float random(vec2 st) {
+                return fract(sin(dot(st, vec2(12.9898, 78.233))) * 43758.5453);
+            }
+
+            void main() {
+                vec2 uv = (vUv - 0.5) * 2.0;
+                float aspect = u_Resolution.x / u_Resolution.y;
+                uv.x *= aspect;
+
+                vec3 color = u_BackgroundColor;
+
+                // Estrellas volando
+                for (int i = 0; i < 200; i++) {
+                    if (float(i) >= u_StarCount) break;
+
+                    float fi = float(i);
+
+                    // Posicion inicial aleatoria
+                    float angle = random(vec2(fi, 0.0)) * 6.28318;
+
+                    // Movimiento desde centro hacia afuera
+                    float speed = 0.3 + random(vec2(fi, 2.0)) * 0.5;
+                    float life = fract(u_Time * speed * 0.2 * u_Speed + random(vec2(fi, 3.0)));
+
+                    // Posicion actual
+                    float currentRadius = life * 2.5;
+                    vec2 starPos = vec2(cos(angle), sin(angle)) * currentRadius;
+
+                    // Distancia al pixel
+                    float dist = length(uv - starPos);
+
+                    // Tamano crece con la distancia
+                    float size = 0.002 + life * 0.02;
+
+                    // Brillo
+                    float brightness = smoothstep(size, 0.0, dist);
+                    brightness *= life;
+
+                    color += u_StarColor * brightness;
+                }
+
+                // Estrellas de fondo fijas
+                for (int i = 0; i < 80; i++) {
+                    float fi = float(i);
+                    vec2 starPos = vec2(
+                        random(vec2(fi * 0.123, 0.456)) * 2.0 - 1.0,
+                        random(vec2(fi * 0.789, 0.321)) * 2.0 - 1.0
+                    );
+                    starPos.x *= aspect;
+
+                    float dist = length(uv - starPos);
+                    float twinkle = sin(u_Time * 3.0 + fi) * 0.4 + 0.6;
+                    float brightness = smoothstep(0.004, 0.0, dist) * twinkle * 0.4;
+
+                    color += u_StarColor * brightness;
+                }
+
+                color = min(color, vec3(1.0));
+
+                // Vignette
+                float vig = 1.0 - length(vUv - 0.5) * 0.6;
+                color *= vig;
+
+                FragColor = vec4(color, 1.0);
+            }
+        `;
+
+        // ============================================
+        // COMPILAR SHADERS
+        // ============================================
+
+        function createShader(gl, type, source) {
+            const shader = gl.createShader(type);
+            gl.shaderSource(shader, source);
+            gl.compileShader(shader);
+
+            if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+                console.error('Shader compile error:', gl.getShaderInfoLog(shader));
+                gl.deleteShader(shader);
+                return null;
+            }
+            return shader;
+        }
+
+        function createProgram(gl, vertexShader, fragmentShader) {
+            const program = gl.createProgram();
+            gl.attachShader(program, vertexShader);
+            gl.attachShader(program, fragmentShader);
+            gl.linkProgram(program);
+
+            if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+                console.error('Program link error:', gl.getProgramInfoLog(program));
+                return null;
+            }
+            return program;
+        }
+
+        const vertexShader = createShader(gl, gl.VERTEX_SHADER, vertexShaderSource);
+        const fragmentShader = createShader(gl, gl.FRAGMENT_SHADER, fragmentShaderSource);
+        const program = createProgram(gl, vertexShader, fragmentShader);
+
+        // ============================================
+        // GEOMETRIA (Quad fullscreen)
+        // ============================================
+
+        const vertices = new Float32Array([
+            // Posiciones    // UVs
+            -1.0, -1.0,      0.0, 0.0,
+             1.0, -1.0,      1.0, 0.0,
+             1.0,  1.0,      1.0, 1.0,
+            -1.0, -1.0,      0.0, 0.0,
+             1.0,  1.0,      1.0, 1.0,
+            -1.0,  1.0,      0.0, 1.0,
+        ]);
+
+        const vao = gl.createVertexArray();
+        gl.bindVertexArray(vao);
+
+        const vbo = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+        gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
+
+        const aPosition = gl.getAttribLocation(program, 'aPosition');
+        gl.vertexAttribPointer(aPosition, 2, gl.FLOAT, false, 16, 0);
+        gl.enableVertexAttribArray(aPosition);
+
+        const aTexCoord = gl.getAttribLocation(program, 'aTexCoord');
+        gl.vertexAttribPointer(aTexCoord, 2, gl.FLOAT, false, 16, 8);
+        gl.enableVertexAttribArray(aTexCoord);
+
+        // Uniforms
+        const u_Time = gl.getUniformLocation(program, 'u_Time');
+        const u_Resolution = gl.getUniformLocation(program, 'u_Resolution');
+        const u_StarCount = gl.getUniformLocation(program, 'u_StarCount');
+        const u_Speed = gl.getUniformLocation(program, 'u_Speed');
+        const u_StarColor = gl.getUniformLocation(program, 'u_StarColor');
+        const u_BackgroundColor = gl.getUniformLocation(program, 'u_BackgroundColor');
+
+        // ============================================
+        // RENDER LOOP
+        // ============================================
+
+        let startTime = Date.now();
+
+        function render() {
+            const time = (Date.now() - startTime) / 1000.0;
+
+            gl.clearColor(
+                settings.backgroundColor[0],
+                settings.backgroundColor[1],
+                settings.backgroundColor[2],
+                1.0
+            );
+            gl.clear(gl.COLOR_BUFFER_BIT);
+
+            gl.useProgram(program);
+
+            // Pasar uniforms
+            gl.uniform1f(u_Time, time);
+            gl.uniform2f(u_Resolution, canvas.width, canvas.height);
+            gl.uniform1f(u_StarCount, settings.starCount);
+            gl.uniform1f(u_Speed, settings.speed);
+            gl.uniform3fv(u_StarColor, settings.starColor);
+            gl.uniform3fv(u_BackgroundColor, settings.backgroundColor);
+
+            // Dibujar
+            gl.bindVertexArray(vao);
+            gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+            requestAnimationFrame(render);
+        }
+
+        render();
+        console.log('Starfield Wallpaper loaded successfully!');
+    </script>
+</body>
+</html>
